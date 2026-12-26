@@ -214,7 +214,7 @@ testthat::test_that('All options in the ANOVA work (sunny)', {
     )
     testthat::expect_equal(
         c(
-            -2.608, -3.533, 1.446, -0.975, -3.555, -0.925, -4.054, 1.633, -0.947, -4.979, -2.558,
+            -2.608, -3.533, 1.446, -0.975, -3.555, -0.925, 4.054, 1.633, -0.947, 4.979, 2.558,
             -0.022, -2.421, -5.001, -2.58
         ),
         ph3$d,
@@ -222,7 +222,7 @@ testthat::test_that('All options in the ANOVA work (sunny)', {
     )
     testthat::expect_equal(
         c(
-            -3.636, -4.659, 0.507, -1.891, -4.684, -1.839, -5.243, 0.683, -1.862, -6.293, -3.582,
+            -3.636, -4.659, 0.507, -1.891, -4.684, -1.839, 2.864, 0.683, -1.862, 3.665, 1.535,
             -0.919, -3.431, -6.318, -3.606
         ),
         ph3$dlower,
@@ -230,7 +230,7 @@ testthat::test_that('All options in the ANOVA work (sunny)', {
     )
     testthat::expect_equal(
         c(
-            -1.58, -2.407, 2.385, -0.059, -2.426, -0.011, -2.864, 2.583, -0.032, -3.665, -1.535,
+            -1.58, -2.407, 2.385, -0.059, -2.426, -0.011, 5.243, 2.583, -0.032, 6.293, 3.582,
             0.875, -1.41, -3.684, -1.555
         ),
         ph3$dupper,
@@ -421,4 +421,125 @@ testthat::test_that("ANOVA rejects factors containing levels with no observation
         jmv::ANOVA(data = dat, dep = "len", factors = "dose"),
         "Factor 'dose' contains levels with no observations: '1'"
     )
+})
+
+testthat::test_that("post hoc tests work with an empty interaction cell", {
+    # GIVEN a 2 x 2 design where cell a2:b2 has no observations
+    # and each other cell has a mean of 2, 5 or 8 with a residual SD of 1
+    data <- data.frame(
+        a = factor(c("a1", "a1", "a1", "a2", "a2", "a2", "a1", "a1", "a1"), levels=c("a1", "a2")),
+        b = factor(c("b1", "b1", "b1", "b1", "b1", "b1", "b2", "b2", "b2"), levels=c("b1", "b2")),
+        y = c(1, 3, 2, 5, 4, 6, 8, 7, 9)
+    )
+
+    # WHEN requesting post hoc tests with Cohen's d on the interaction
+    results <- jmv::ANOVA(
+        data, dep="y", factors=c("a", "b"),
+        postHoc=list(c("a", "b")), postHocES="d"
+    )
+
+    # THEN the estimable comparison a1:b1 vs a2:b1 has a mean difference of -3 and d = -3 / 1
+    table <- results$postHoc[[1]]$asDF
+    row <- table[table$a1 == "a1" & table$b1 == "b1" & table$a2 == "a2" & table$b2 == "b1", ]
+    testthat::expect_equal(row$md, -3)
+    testthat::expect_equal(row$d, -3)
+})
+
+
+testthat::test_that("Cohen's d follows the direction of reversed post hoc comparisons", {
+    # GIVEN a 2 x 2 design with cell means a1:b1 = 2, a1:b2 = 8, a2:b1 = 5, a2:b2 = 3
+    # and a residual SD of 1
+    data <- data.frame(
+        a = factor(rep(c("a1", "a2"), each=6)),
+        b = factor(rep(rep(c("b1", "b2"), each=3), 2)),
+        y = c(1, 3, 2, 8, 7, 9, 5, 4, 6, 3, 2, 4)
+    )
+
+    # WHEN requesting post hoc tests with Cohen's d and its CI on the interaction
+    results <- jmv::ANOVA(
+        data, dep="y", factors=c("a", "b"),
+        postHoc=list(c("a", "b")), postHocES="d", postHocEsCi=TRUE
+    )
+
+    # THEN the comparison shown as a1:b2 - a2:b1 has a mean difference of 8 - 5 = 3
+    # and d = 3 / 1 with a CI around it
+    table <- results$postHoc[[1]]$asDF
+    row <- table[table$a1 == "a1" & table$b1 == "b2" & table$a2 == "a2" & table$b2 == "b1", ]
+    testthat::expect_equal(row$md, 3)
+    testthat::expect_equal(row$d, 3)
+    testthat::expect_true(row$dlower < 3 && row$dupper > 3)
+})
+
+# A 2 x 2 design with unequal cell sizes, so the types of sums of squares
+# differ, used for the two-way tests:
+#   a1 b1: 1, 3        n 2, mean 2
+#   a1 b2: 4, 5, 6     n 3, mean 5
+#   a2 b1: 5, 6, 7     n 3, mean 6
+#   a2 b2: 9 to 12     n 4, mean 10.5
+#   residual SS 2 + 2 + 2 + 5 = 11 on 8 df, total SS 122.9167
+twoWay <- data.frame(
+    score = c(1, 3, 4, 5, 6, 5, 6, 7, 9, 10, 11, 12),
+    a = factor(rep(c("a1", "a2"), c(5, 7))),
+    b = factor(c("b1", "b1", "b2", "b2", "b2", "b1", "b1", "b1", "b2", "b2", "b2", "b2"))
+)
+
+testthat::test_that("ANOVA: eta squared divides by the sum of the table's SS", {
+    # GIVEN a 2 x 2 design with unequal cell sizes, where the type 3 sums of
+    # squares (63.70588, 39.70588, 1.588235 and 11) add up to 116, not the
+    # total SS of 122.9167
+    # WHEN eta squared and omega squared are requested
+    r <- jmv::ANOVA(twoWay, dep = "score", factors = c("a", "b"), effectSize = c("eta", "omega"))
+
+    # THEN eta squared for a divides by the sum of the table's SS, as JASP,
+    # effectsize and pingouin do (SAS divides by the total SS instead)
+    #   63.70588 / 116 = 0.5491886
+    #   Reference: eta_squared(car::Anova(lm(score ~ a * b), type = 3),
+    #   partial = FALSE) in effectsize 1.0.3, and pingouin.anova(ss_type = 3,
+    #   effsize = "n2") in pingouin 0.7.0
+    testthat::expect_equal(cellValue(r$main, 1, "etaSq"), 0.5491886, tolerance = 1e-6)
+
+    # AND so does omega squared
+    #   (63.70588 - 1 * 11/8) / (116 + 11/8) = 0.5310405
+    #   Reference: omega_squared(..., partial = FALSE) in effectsize 1.0.3
+    testthat::expect_equal(cellValue(r$main, 1, "omegaSq"), 0.5310405, tolerance = 1e-6)
+})
+
+testthat::test_that("ANOVA: overall model test", {
+    # GIVEN a 2 x 2 design with unequal cell sizes
+    # WHEN the overall model test is requested
+    r <- jmv::ANOVA(twoWay, dep = "score", factors = c("a", "b"), modelTest = TRUE)
+
+    # THEN its SS is the total SS minus the residual SS, on 3 df
+    #   SS = 122.9167 - 11 = 111.9167
+    #   Reference: UNIANOVA score BY a b /DESIGN=a b a*b (Corrected Model) in SPSS 31
+    testthat::expect_equal(cellValue(r$main, ".", "ss"), 111.9167, tolerance = 1e-6)
+    testthat::expect_equal(cellValue(r$main, ".", "df"), 3)
+
+    # AND F is its MS over the residual MS
+    #   F = (111.9167 / 3) / (11 / 8) = 27.13131
+    testthat::expect_equal(cellValue(r$main, ".", "F"), 27.13131, tolerance = 1e-6)
+})
+
+# Three groups of unequal size, used by the tests below:
+#   a: 2, 4, 6             n 3, mean 4,  sum of squares 8
+#   b: 5, 6, 8, 9          n 4, mean 7,  sum of squares 10
+#   c: 7, 9, 10, 11, 13    n 5, mean 10, sum of squares 20
+#   grand mean 90 / 12 = 7.5
+#   between SS 3 * 3.5^2 + 4 * 0.5^2 + 5 * 2.5^2 = 69 on 2 df, MS 34.5
+#   within SS 8 + 10 + 20 = 38 on 9 df, MS 38 / 9 = 4.222222
+threeGroups <- data.frame(
+    score = c(2, 4, 6, 5, 6, 8, 9, 7, 9, 10, 11, 13),
+    group = factor(rep(c("a", "b", "c"), c(3, 4, 5)))
+)
+
+testthat::test_that("ANOVA: a backslash in a name", {
+    # GIVEN three groups, in variables with backslashes in their names
+    data <- threeGroups
+    names(data) <- c("my\\score", "the\\group")
+
+    # WHEN the ANOVA is run
+    r <- jmv::ANOVA(data, dep = "my\\score", factors = "the\\group")
+
+    # THEN F is the same as with plain names
+    testthat::expect_equal(cellValue(r$main, "the\\group", "F"), 8.171053, tolerance = 1e-6)
 })

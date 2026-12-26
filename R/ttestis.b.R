@@ -272,16 +272,18 @@ ttestISClass <- R6::R6Class(
                                 conf.level=confInt)
                             ), silent=TRUE)
 
-                        m1 <- res$statistic
-                        m2 <- res2$statistic
-                        mm <- res$estimate
-                        cil <- res$conf.int[1]
-                        ciu <- res$conf.int[2]
+                        if ( ! isError(res) && ! isError(res2)) {
+                            m1 <- res$statistic
+                            m2 <- res2$statistic
+                            mm <- res$estimate
+                            cil <- res$conf.int[1]
+                            ciu <- res$conf.int[2]
 
-                        if ( ! is.na(m1) && m2 < m1)
-                            res <- res2
+                            if ( ! is.na(m1) && m2 < m1)
+                                res <- res2
 
-                        biSerial <- 1 - (2 * m1 / (n[1] * n[2]))
+                            biSerial <- 2 * m1 / (n[1] * n[2]) - 1
+                        }
                     }
 
                     if ( ! isError(res)) {
@@ -315,7 +317,7 @@ ttestISClass <- R6::R6Class(
                         message <- extractErrorMessage(res)
                         if (message == 'grouping factor must have exactly 2 levels')
                             message <- .('One or both groups do not contain enough observations')
-                        else if (message == 'not enough observations')
+                        else if (startsWith(message, 'not enough'))
                             message <- .('One or both groups do not contain enough observations')
                         else if (message == 'cannot compute confidence interval when all observations are tied')
                             message <- .('All observations are tied')
@@ -586,7 +588,7 @@ ttestISClass <- R6::R6Class(
             return(TRUE)
         },
         .sourcifyOption = function(option) {
-            if (option$name %in% c('deps', 'group'))
+            if (option$name %in% c('vars', 'group'))
                 return('')
             super$.sourcifyOption(option)
         },

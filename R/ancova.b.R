@@ -85,7 +85,7 @@ ancovaClass <- R6::R6Class(
                     stats::contrasts(data[[contrast$var]]) <- private$.createContrasts(levels, contrast$type)
                 }
 
-                formula <- jmvcore::constructFormula(dep, modelTerms)
+                formula <- jmvcore::composeFormula(dep, modelTerms)
                 formula <- stats::as.formula(formula)
 
                 model <- stats::aov(formula, data)
@@ -359,8 +359,12 @@ ancovaClass <- R6::R6Class(
             errSS <- r[errIndex,'Sum Sq']
             errDF <- r[errIndex,'Df']
             errMS <- errSS / errDF
+            # eta and omega squared divide by the sum of the table's rows; with
+            # type 2 or 3 sums of squares in an unbalanced design that is not
+            # the total SS of the data
             totalSS <- sum(r[['Sum Sq']], na.rm=TRUE)
-            modelSS <- totalSS - errSS
+            dep <- stats::model.response(stats::model.frame(self$model))
+            modelSS <- sum((dep - mean(dep))^2) - errSS
 
             decomposed <- decomposeTerms(rowNames)
 
@@ -458,14 +462,18 @@ ancovaClass <- R6::R6Class(
                     scheffe <- summary(pairs(referenceGrid, adjust='scheffe'))
                     bonferroni <- summary(pairs(referenceGrid, adjust='bonferroni'))
                     holm <- summary(pairs(referenceGrid, adjust='holm'))
+                    # eff_size() fails on grids with non-estimable (empty) cells,
+                    # so use the estimable cells and match the contrasts by label
+                    estimable <- which( ! is.na(summary(referenceGrid)$emmean))
                     effSize <- as.data.frame(
                         emmeans::eff_size(
-                            referenceGrid,
+                            referenceGrid[estimable],
                             sigma=sigma(self$model),
                             edf=self$model$df.residual,
                             level=self$options$postHocEsCiWidth/100
                         )
                     )
+                    effSize <- effSize[match(as.character(none$contrast), as.character(effSize$contrast)), ]
                 }) # suppressWarnings
 
                 resultRows <- lapply(strsplit(as.character(none$contrast), ' - '), function(x) strsplit(x, ','))
@@ -506,9 +514,15 @@ ancovaClass <- R6::R6Class(
                         row[['pbonferroni']] <- bonferroni[index,'p.value']
                         row[['pholm']] <- holm[index,'p.value']
 
-                        row[['d']] <- effSize[index, 'effect.size']
-                        row[['dlower']] <- effSize[index, 'lower.CL']
-                        row[['dupper']] <- effSize[index, 'upper.CL']
+                        if (reverse) {
+                            row[['d']] <- -effSize[index, 'effect.size']
+                            row[['dlower']] <- -effSize[index, 'upper.CL']
+                            row[['dupper']] <- -effSize[index, 'lower.CL']
+                        } else {
+                            row[['d']] <- effSize[index, 'effect.size']
+                            row[['dlower']] <- effSize[index, 'lower.CL']
+                            row[['dupper']] <- effSize[index, 'upper.CL']
+                        }
 
                         table$setRow(rowNo=i, values=row)
 
@@ -517,7 +531,7 @@ ancovaClass <- R6::R6Class(
                         table$setRow(rowNo=i, values=list(
                             md=NaN, se='', df='', t='',
                             pnone='', ptukey='', pscheffe='', pbonferroni='', pholm='',
-                            es=''))
+                            d='', dlower='', dupper=''))
                     }
                 }
 
@@ -1074,7 +1088,7 @@ ancovaClass <- R6::R6Class(
                         stats::contrasts(data[[contrast$var]]) <- private$.createContrasts(levels, contrast$type)
                     }
 
-                    formula <- jmvcore::constructFormula(dep, modelTerms)
+                    formula <- jmvcore::composeFormula(dep, modelTerms)
                     formula <- stats::as.formula(formula)
 
                     private$.model <- stats::aov(formula, data)

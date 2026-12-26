@@ -39,8 +39,8 @@ testthat::test_that('All options in the logRegOrd work (sunny)', {
     testthat::expect_equal(226.412, modelFitTable[['aic']], tolerance = 1e-3)
     testthat::expect_equal(239.437, modelFitTable[['bic']], tolerance = 1e-3)
     testthat::expect_equal(0.007, modelFitTable[['r2mf']], tolerance = 1e-3)
-    testthat::expect_equal(0.005, modelFitTable[['r2cs']], tolerance = 1e-3)
-    testthat::expect_equal(0.01, modelFitTable[['r2n']], tolerance = 1e-3)
+    testthat::expect_equal(0.015, modelFitTable[['r2cs']], tolerance = 1e-3)
+    testthat::expect_equal(0.017, modelFitTable[['r2n']], tolerance = 1e-3)
     testthat::expect_equal(1.492, modelFitTable[['chi']], tolerance = 1e-3)
     testthat::expect_equal(3, modelFitTable[['df']])
     testthat::expect_equal(0.684, modelFitTable[['p']], tolerance = 1e-3)
@@ -270,4 +270,62 @@ testthat::test_that("logRegOrd rejects a dependent variable with only two levels
         regexp="consider doing a binomial",
         ignore.case=TRUE
     )
+})
+
+testthat::test_that("Cox & Snell and Nagelkerke R² divide by the number of cases", {
+    # GIVEN 20 cases with outcome counts 8/6/6, so the null deviance is
+    # -2 * (8 * log(0.4) + 12 * log(0.3)) = 43.556 and the model deviance is 38.666
+    counts <- data.frame(
+        y = factor(c("a", "b", "c", "a", "b", "c"), ordered=TRUE),
+        x = c(0, 0, 0, 1, 1, 1),
+        n = c(6, 3, 1, 2, 3, 5)
+    )
+    data <- counts[rep(seq_len(nrow(counts)), counts$n), c("y", "x")]
+
+    # WHEN fitting the model with one row per case
+    results <- jmv::logRegOrd(
+        data, dep="y", covs="x", blocks=list(list("x")), pseudoR2=c("r2cs", "r2n")
+    )
+
+    # THEN R²CS = 1 - exp(-(43.556 - 38.666) / 20) and R²N = R²CS / (1 - exp(-43.556 / 20)),
+    # matching performance::r2_coxsnell() and performance::r2_nagelkerke()
+    modelFit <- results$modelFit$asDF
+    testthat::expect_equal(modelFit[['r2cs']], 0.2169, tolerance = 1e-3)
+    testthat::expect_equal(modelFit[['r2n']], 0.2446, tolerance = 1e-3)
+})
+
+testthat::test_that("Cox & Snell and Nagelkerke R² match between weighted and case data", {
+    # GIVEN the same 20 cases stored as 6 rows with frequency weights
+    data <- data.frame(
+        y = factor(c("a", "b", "c", "a", "b", "c"), ordered=TRUE),
+        x = c(0, 0, 0, 1, 1, 1)
+    )
+    attr(data, "jmv-weights") <- c(6, 3, 1, 2, 3, 5)
+
+    # WHEN fitting the weighted model
+    results <- jmv::logRegOrd(
+        data, dep="y", covs="x", blocks=list(list("x")), pseudoR2=c("r2cs", "r2n")
+    )
+
+    # THEN n is the sum of the weights, giving the same R² as the case data
+    modelFit <- results$modelFit$asDF
+    testthat::expect_equal(modelFit[['r2cs']], 0.2169, tolerance = 1e-3)
+    testthat::expect_equal(modelFit[['r2n']], 0.2446, tolerance = 1e-3)
+})
+
+testthat::test_that("the user's contrasts option is restored", {
+    # GIVEN a session that uses Helmert contrasts for unordered factors
+    userContrasts <- c(unordered="contr.helmert", ordered="contr.poly")
+    old <- options(contrasts=userContrasts)
+    on.exit(options(old))
+    data <- data.frame(
+        y = factor(c("a", "b", "c", "a", "b", "c", "a", "b", "c", "a"), ordered=TRUE),
+        x = c(1, 3, 2, 5, 4, 6, 8, 7, 9, 10)
+    )
+
+    # WHEN running the analysis, which fits its models with treatment contrasts
+    jmv::logRegOrd(data, dep="y", covs="x", blocks=list(list("x")))
+
+    # THEN the session's contrasts are unchanged afterwards
+    testthat::expect_equal(getOption("contrasts"), userContrasts)
 })

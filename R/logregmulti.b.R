@@ -182,7 +182,7 @@ logRegMultiClass <- R6::R6Class(
 
             globalContr <- options('contrasts')$contrasts
             options('contrasts' = c('contr.treatment', 'contr.poly'))
-            on.exit(options('contrasts', substitute(globalContr)), add=TRUE)
+            on.exit(options(contrasts=globalContr), add=TRUE)
 
             models <- list()
             for (i in seq_along(formulas)) {
@@ -254,7 +254,11 @@ logRegMultiClass <- R6::R6Class(
             pR2 <- list()
             for (i in seq_len(self$nModels)) {
                 dev <- self$deviance[[i]]
-                n <- length(self$models[[i]]$fitted.values)
+                # fitted.values is an n x K matrix; frequency weights count as cases
+                if (is.null(self$weights))
+                    n <- nrow(self$models[[i]]$fitted.values)
+                else
+                    n <- sum(self$weights)
 
                 r2mf <- 1 - dev / self$nullModel$dev
                 r2cs <- 1 - exp(-(self$nullModel$dev - dev) / n)
@@ -552,7 +556,7 @@ logRegMultiClass <- R6::R6Class(
             table$setNote(
                 "n",
                 jmvcore::format(
-                    "Models estimated using sample size of N={n}",
+                    .("Models estimated using sample size of N={n}"),
                     n=nrow(model.frame(self$models[[1]]))
                 )
             )
@@ -800,21 +804,15 @@ logRegMultiClass <- R6::R6Class(
 
                             mm <- try(
                                 emmeans::emmeans(
-                                    model, formula, cov.reduce=FUN, type='response',
-                                    options=list(level=self$options$ciWidthEmm / 100),
-                                    weights=weights, data=data
+                                    model, formula, cov.reduce=FUN, weights=weights, data=data
                                 ),
                                 silent = TRUE
                             )
 
                             emmTable[[ j ]] <- try(
-                                as.data.frame(
-                                    summary(
-                                        emmeans::emmeans(
-                                            model, formula, cov.reduce=FUN2, type='response',
-                                            options=list(level=self$options$ciWidthEmm / 100),
-                                            weights = weights, data=data
-                                        )
+                                private$.emmSummary(
+                                    emmeans::emmeans(
+                                        model, formula, cov.reduce=FUN2, weights = weights, data=data
                                     )
                                 ),
                                 silent = TRUE
@@ -824,7 +822,7 @@ logRegMultiClass <- R6::R6Class(
                         # if (class(mm) == 'try-error')
                         #     jmvcore::reject('No variable named rank in the reference grid')
 
-                        d <- as.data.frame(summary(mm))
+                        d <- private$.emmSummary(mm)
 
                         for (k in 1:4) {
                             if ( ! is.na(termB64[k])) {
@@ -864,6 +862,16 @@ logRegMultiClass <- R6::R6Class(
 
             private$emMeans <- emmTables
         },
+        .emmSummary = function(mm) {
+            # emmeans gives multinom probabilities symmetric CIs (which can
+            # leave 0-1) with t df = number of parameters; use z intervals
+            # on the logit scale instead, like confint() for the coefficients
+            mm <- emmeans::regrid(mm, transform='logit')
+            d <- as.data.frame(summary(mm, type='response', level=self$options$ciWidthEmm / 100, df=Inf))
+            names(d)[match(c('response', 'asymp.LCL', 'asymp.UCL'), names(d))] <- c('prob', 'lower.CL', 'upper.CL')
+            d
+        },
+
         .emmPlot = function(image, ggtheme, theme, ...) {
             if (is.null(image$state))
                 return(FALSE)

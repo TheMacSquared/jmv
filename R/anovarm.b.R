@@ -585,7 +585,7 @@ anovaRMClass <- R6::R6Class(
         },
         .populateLeveneTable=function () {
 
-            if (length(self$options$rmCells) == 0)
+            if ( ! self$options$leveneTest || length(self$options$rmCells) == 0)
                 return()
 
             leveneTable <- self$results$assump$leveneTable
@@ -1216,19 +1216,16 @@ anovaRMClass <- R6::R6Class(
             return(c(width, height))
         },
         .getSSt=function (model) {
-            rmTerms <- lapply(self$rmTerms, jmvcore::toB64)
-            bsTerms <- lapply(self$bsTerms, jmvcore::toB64)
-
-            if (length(bsTerms) == 0)
-                bsTerms <- list('(Intercept)')
-
-            terms <- c(rmTerms, bsTerms)
+            terms <- lapply(self$rmTerms, jmvcore::toB64)
 
             modelRows <- jmvcore::decomposeTerms(as.list(model$term))
 
             termSSt <- sum(model[-1, 'ss'])
 
-            errorSSt <- 0
+            # the between subjects effects share one error term (that of the
+            # intercept), so count it once; each within subjects term has
+            # its own
+            errorSSt <- model[model$term == '(Intercept)', 'ss_error']
             for (i in seq_along(terms)) {
                 for (j in seq_along(modelRows)) {
                     if (all(terms[[i]] %in% modelRows[[j]]) && length(terms[[i]]) == length(modelRows[[j]])) {
@@ -1399,6 +1396,8 @@ getContrastFunction <- function(type) {
             if (length(ref) == 0 || (ref != 1 && ref != k))
                 stop("In difference.emmc(), 'ref' levels are out of range", call. = FALSE)
             M <- as.data.frame(contr.helmert(k))
+            # each level minus the mean of the levels before it
+            M[] <- lapply(seq_along(M), function(i) M[[i]] / i)
             names(M) <- sprintf("%s - %s", levs[seq(2, k - 0)], vapply(seq(k - 1), function(n) paste(levs[seq(1, n)], collapse = ", "), character(1)))
             attr(M, "desc") <- "Difference contrasts"
             M
@@ -1411,6 +1410,8 @@ getContrastFunction <- function(type) {
                 stop("In helmert.emmc(), 'ref' levels are out of range", call. = FALSE)
             M <- as.data.frame(contr.helmert(k))
             M <- M[seq(k, 1), seq(k - 1, 1), drop = FALSE]
+            # each level minus the mean of the levels after it
+            M[] <- lapply(seq_along(M), function(i) M[[i]] / (k - i))
             names(M) <- sprintf("%s - %s", levs[seq(k - 1)], vapply(seq(k - 1), function(n) paste(levs[-seq(1, n)], collapse = ", "), character(1)))
             attr(M, "desc") <- "Helmert contrasts"
             M
@@ -1418,7 +1419,12 @@ getContrastFunction <- function(type) {
     } else if (type == "repeated") {
         return(function(levs, ref = 1, ...) emmeans::consec.emmc(levs, ref = ref, reverse = TRUE, ...))
     } else if (type == "polynomial") {
-        return(emmeans::poly.emmc)
+        return(function(levs, ...) {
+            # orthonormal, as ANOVA's contr.poly
+            M <- emmeans::poly.emmc(levs, ...)
+            M[] <- lapply(M, function(x) x / sqrt(sum(x^2)))
+            M
+        })
     } else {
         stop(sprintf("Unknown contrast type: %s", type), call. = FALSE)
     }

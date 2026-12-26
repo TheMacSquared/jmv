@@ -322,15 +322,18 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             for (i in seq_along(self$models)) {
                 dev <- self$deviance[[i]]
                 nullDev <- self$models[[i]]$null.deviance
-                n <- length(self$models[[i]]$fitted.values)
+                # prior.weights are all 1 when no frequency weights are set
+                w <- self$models[[i]]$prior.weights
+                n <- sum(w)
 
                 r2mf <- 1 - dev/nullDev
                 r2cs <- 1 - exp(-(nullDev - dev) / n)
                 r2n <- r2cs / (1 - exp(-nullDev / n))
 
-                meanFittedProbs <- tapply(
-                    self$models[[i]]$fitted.values, self$models[[i]]$y, mean, na.rm=TRUE
-                )
+                fitted <- self$models[[i]]$fitted.values
+                y <- self$models[[i]]$y
+                meanFittedProbs <- tapply(fitted * w, y, sum, na.rm=TRUE) /
+                    tapply(w, y, sum, na.rm=TRUE)
                 r2t <- unname(diff(meanFittedProbs))
 
                 pR2[[i]] <- list(r2mf=r2mf, r2cs=r2cs, r2n=r2n, r2t=r2t)
@@ -386,16 +389,21 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             for (i in seq_along(self$models)) {
                 pred <- ifelse(self$fitted[[i]] > self$options$cutOff, 1, 0)
                 df <- data.frame(response=factor(self$models[[i]]$y, levels=c(0,1)),
-                                 predicted=factor(pred, levels=c(0,1)))
-                class[[i]] <- stats::xtabs(~ response + predicted, data=df)
+                                 predicted=factor(pred, levels=c(0,1)),
+                                 weights=self$models[[i]]$prior.weights)
+                class[[i]] <- stats::xtabs(weights ~ response + predicted, data=df)
             }
             return(class)
+        },
+        .rocPrediction = function(i) {
+            # ROCR has no weights argument, so repeat each row by its integer weight
+            w <- self$models[[i]]$prior.weights
+            ROCR::prediction(rep(self$fitted[[i]], w), rep(self$models[[i]]$y, w))
         },
         .computeAUC = function() {
             AUC <- list()
             for (i in seq_along(self$models)) {
-                prob <- self$fitted[[i]]
-                pred <- ROCR::prediction(prob, self$models[[i]]$y)
+                pred <- private$.rocPrediction(i)
                 perf <- ROCR::performance(pred, measure = "auc")
 
                 AUC[[i]] <- unlist(perf@y.values)
@@ -686,7 +694,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             for (i in seq_along(self$options$blocks)) {
 
                 table <- groups$get(key=i)$pred$class
-                table$setTitle(jmvcore::format(.("Classification Table \u2013 {dep}"), dep))
+                table$setTitle(jmvcore::format(.("Classification Table \u2013 {dep}"), dep=dep))
 
                 name <- c('name[0]', 'neg[0]', 'pos[0]', 'perc[0]', 'name[1]', 'neg[1]', 'pos[1]', 'perc[1]')
                 title <- rep(c(.('Observed'), levels[1], levels[2], .('% Correct')), 2)
@@ -820,8 +828,8 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             table$setNote(
                 "n",
                 jmvcore::format(
-                    "Models estimated using sample size of N={n}",
-                    n=length(self$models[[1]]$fitted.values)
+                    .("Models estimated using sample size of N={n}"),
+                    n=sum(self$models[[1]]$prior.weights)
                 )
             )
         },
@@ -1048,8 +1056,10 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
                     VIF <- self$VIF[[i]]
 
                 if (length(dim(VIF)) > 1) {
+                    # with a factor, car::vif() gives GVIF, Df and
+                    # GVIF^(1/(2*Df)); GVIF is the VIF for terms with one df
                     names <- rownames(VIF)
-                    VIF <- VIF[,3]
+                    VIF <- VIF[,1]
                     names(VIF) <- names
                 }
 
@@ -1215,7 +1225,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
                 return(FALSE)
 
             prob <- predict(self$models[[image$state]], type=c("response"))
-            pred <- ROCR::prediction(self$fitted[[image$state]], self$models[[image$state]]$y)
+            pred <- private$.rocPrediction(image$state)
             perf <- ROCR::performance(pred, measure = "tpr", x.measure = "fpr")
 
             df <- data.frame(x=unlist(perf@x.values), y=unlist(perf@y.values))
@@ -1241,8 +1251,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
                 return(FALSE)
 
             cutOff <- self$options$cutOff
-            prob <- self$fitted[[image$state]]
-            pred <- ROCR::prediction(prob, self$models[[image$state]]$y)
+            pred <- private$.rocPrediction(image$state)
 
             perf <- ROCR::performance(pred, "sens", "spec")
 

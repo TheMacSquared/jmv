@@ -176,7 +176,7 @@ logRegOrdClass <- if (requireNamespace('jmvcore')) R6::R6Class(
 
             globalContr <- options('contrasts')$contrasts
             options('contrasts' = c('contr.treatment', 'contr.poly'))
-            on.exit(options('contrasts', substitute(globalContr)), add=TRUE)
+            on.exit(options(contrasts=globalContr), add=TRUE)
 
             models <- list()
             for (i in seq_along(formulas)) {
@@ -248,7 +248,11 @@ logRegOrdClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             pR2 <- list()
             for (i in seq_len(self$nModels)) {
                 dev <- self$deviance[[i]]
-                n <- length(self$models[[i]]$fitted.values)
+                # fitted.values is an n x K matrix; frequency weights count as cases
+                if (is.null(self$weights))
+                    n <- nrow(self$models[[i]]$fitted.values)
+                else
+                    n <- sum(self$weights)
 
                 r2mf <- 1 - dev / self$nullModel$dev
                 r2cs <- 1 - exp(-(self$nullModel$dev - dev) / n)
@@ -467,7 +471,7 @@ logRegOrdClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             table$setNote(
                 "n",
                 jmvcore::format(
-                    "Models estimated using sample size of N={n}",
+                    .("Models estimated using sample size of N={n}"),
                     n=nrow(model.frame(self$models[[1]]))
                 )
             )

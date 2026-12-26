@@ -54,7 +54,7 @@ testthat::test_that('All options in the ttestIS work (sunny)', {
     testthat::expect_equal(c(-0.328, 0.019), ttestTable[['md[mann]']], tolerance = 1e-3)
     testthat::expect_equal(c(-0.738, -0.37), ttestTable[['cil[mann]']], tolerance = 1e-3)
     testthat::expect_equal(c(0.115, 0.422), ttestTable[['ciu[mann]']], tolerance = 1e-3)
-    testthat::expect_equal(c(0.174, -0.013), ttestTable[['es[mann]']], tolerance = 1e-3)
+    testthat::expect_equal(c(-0.174, 0.013), ttestTable[['es[mann]']], tolerance = 1e-3)
 
     # Test normality tests table
     normTable <- r$assum$norm$asDF
@@ -114,13 +114,13 @@ testthat::test_that('Matched rank biserial correlation is correct', {
     ttestTable <- r$ttest$asDF
     testthat::expect_equal(2, ttestTable[['stat[mann]']])
     testthat::expect_equal(0.0635, ttestTable[['p[mann]']], tolerance = 1e-3)
-    testthat::expect_equal(-0.8, ttestTable[['es[mann]']])
+    testthat::expect_equal(0.8, ttestTable[['es[mann]']])
 })
 
 testthat::test_that('Rank biserial correlation can be negative', {
     df <- data.frame(
         score = c(3, 4, 7, 8, 5, 9),
-        group = c('spr', 'spr', 'spr', 'ctrl', 'ctrl', 'ctrl'),
+        group = c('ctrl', 'ctrl', 'ctrl', 'spr', 'spr', 'spr'),
         stringsAsFactors = TRUE
     )
 
@@ -131,4 +131,74 @@ testthat::test_that('Rank biserial correlation can be negative', {
     testthat::expect_equal(1, ttestTable[['stat[mann]']])
     testthat::expect_equal(0.2, ttestTable[['p[mann]']], tolerance = 1e-3)
     testthat::expect_equal(-0.778, ttestTable[['es[mann]']], tolerance = 1e-3)
+})
+
+testthat::test_that("Mann-Whitney U adds a footnote instead of failing when a group is empty", {
+    # GIVEN a group whose values are all missing
+    data <- data.frame(
+        y = c(1, 2, 3, NA, NA, NA),
+        g = factor(c("a", "a", "a", "b", "b", "b"))
+    )
+
+    # WHEN running the Mann-Whitney U test
+    results <- jmv::ttestIS(data, vars="y", group="g", students=FALSE, mann=TRUE)
+
+    # THEN the statistic is NaN with a footnote, and the analysis does not fail
+    table <- results$ttest
+    testthat::expect_true(is.nan(table$getCell(rowKey="y", "stat[mann]")$value))
+    testthat::expect_length(table$getCell(rowKey="y", "stat[mann]")$footnotes, 1)
+})
+
+testthat::test_that("syntax lists the dependent variables only in the formula", {
+    # GIVEN two dependent variables and a grouping variable
+    data <- data.frame(
+        y1 = c(1, 3, 2, 5, 4, 6, 8, 7),
+        y2 = c(2, 1, 4, 3, 6, 5, 8, 7),
+        g = factor(c("a", "a", "a", "a", "b", "b", "b", "b"))
+    )
+    options <- jmv:::ttestISOptions$new(vars=c("y1", "y2"), group="g")
+    analysis <- jmv:::ttestISClass$new(options=options, data=data)
+
+    # WHEN generating the R syntax
+    syntax <- analysis$asSource()
+
+    # THEN the variables appear in the formula and not again as vars
+    testthat::expect_match(syntax, "formula = y1 + y2 ~ g", fixed=TRUE)
+    testthat::expect_false(grepl("vars = ", syntax, fixed=TRUE))
+})
+
+# Two groups of four, used by the tests below:
+#   a: 1, 2, 3, 4    mean 2.5, variance 5/3
+#   b: 2, 6, 10, 14  mean 8,   variance 80/3
+#   difference in means 2.5 - 8 = -5.5
+#   pooled variance (3 * 5/3 + 3 * 80/3) / 6 = 85/6
+twoGroups <- data.frame(
+    score = c(1, 2, 3, 4, 2, 6, 10, 14),
+    group = factor(rep(c("a", "b"), each = 4))
+)
+
+testthat::test_that("ttestIS: rank-biserial correlation", {
+    # GIVEN two groups of four, where a tends to be smaller
+    # WHEN the rank-biserial correlation is requested
+    r <- jmv::ttestIS(twoGroups, vars = "score", group = "group", students = FALSE, mann = TRUE, effectSize = TRUE)
+
+    # THEN it is the proportion of pairs where a is greater minus the
+    # proportion where b is greater, negative like Cohen's d (as JASP and
+    # Pingouin; Kerby, 2014)
+    #   U for a = 2.5 (a is greater in 2 pairs and tied in 1), U for b = 13.5
+    #   r = (2.5 - 13.5) / 16 = -0.6875
+    testthat::expect_equal(cellValue(r$ttest, "score", "es[mann]"), -0.6875)
+})
+
+testthat::test_that("ttestIS: Mann-Whitney footnote when a group has no observations", {
+    # GIVEN a group whose values are all missing
+    data <- data.frame(score = c(1, 2, 3, NA, NA), group = factor(c("a", "a", "a", "b", "b")))
+
+    # WHEN the Mann-Whitney U test is run
+    r <- jmv::ttestIS(data, vars = "score", group = "group", students = FALSE, mann = TRUE)
+
+    # THEN U is NaN, with a footnote
+    cell <- r$ttest$getCell(rowKey = "score", "stat[mann]")
+    testthat::expect_true(is.nan(cell$value))
+    testthat::expect_equal(unlist(cell$footnotes), "One or both groups do not contain enough observations")
 })

@@ -540,3 +540,131 @@ testthat::test_that("logRegBin rejects a dependent variable with more than two l
         ignore.case=TRUE
     )
 })
+
+testthat::test_that("pseudo-R² and sample size count frequency weights as cases", {
+    # GIVEN 30 cases (16 no, 14 yes) stored as 6 rows with frequency weights, so the
+    # null deviance is -2 * (16 * log(16/30) + 14 * log(14/30)) = 41.455
+    data <- data.frame(
+        y = factor(c("no", "yes", "no", "yes", "no", "yes")),
+        x = c(0, 0, 1, 1, 2, 2)
+    )
+    attr(data, "jmv-weights") <- c(8, 2, 6, 4, 2, 8)
+
+    # WHEN fitting the weighted model
+    results <- jmv::logRegBin(
+        data, dep="y", covs="x", blocks=list(list("x")), pseudoR2=c("r2cs", "r2n", "r2t")
+    )
+
+    # THEN the values equal those of the 30 unweighted cases, as given by
+    # performance::r2_coxsnell(), r2_nagelkerke() and r2_tjur()
+    modelFit <- results$modelFit$asDF
+    testthat::expect_equal(modelFit[['dev']], 33.703, tolerance = 1e-3)
+    testthat::expect_equal(modelFit[['r2cs']], 0.2277, tolerance = 1e-3)
+    testthat::expect_equal(modelFit[['r2n']], 0.3041, tolerance = 1e-3)
+    # Tjur's R² = mean fitted P(yes) for yes (0.596) - for no (0.354)
+    testthat::expect_equal(modelFit[['r2t']], 0.2425, tolerance = 1e-3)
+    testthat::expect_match(results$modelFit$notes$n$note, "N=30")
+})
+
+testthat::test_that("classification and AUC count frequency weights as cases", {
+    # GIVEN 30 cases (16 no, 14 yes) stored as 6 rows with frequency weights; the
+    # fitted P(yes) is 0.172, 0.456 and 0.772 for x = 0, 1 and 2
+    data <- data.frame(
+        y = factor(c("no", "yes", "no", "yes", "no", "yes")),
+        x = c(0, 0, 1, 1, 2, 2)
+    )
+    attr(data, "jmv-weights") <- c(8, 2, 6, 4, 2, 8)
+
+    # WHEN requesting the prediction measures with a cut-off of 0.5
+    results <- jmv::logRegBin(
+        data, dep="y", covs="x", blocks=list(list("x")),
+        class=TRUE, acc=TRUE, spec=TRUE, sens=TRUE, auc=TRUE
+    )
+
+    # THEN only x = 2 is predicted yes, so no splits 14/2 and yes splits 6/8
+    classTable <- results$models[[1]]$pred$class$asDF
+    testthat::expect_equal(classTable[['neg[0]']], 14)
+    testthat::expect_equal(classTable[['pos[0]']], 2)
+    testthat::expect_equal(classTable[['neg[1]']], 6)
+    testthat::expect_equal(classTable[['pos[1]']], 8)
+
+    # AND accuracy = 22/30, specificity = 14/16, sensitivity = 8/14, and
+    # AUC = (144 concordant + 56 tied / 2) / 224 yes-no pairs
+    measures <- results$models[[1]]$pred$measures$asDF
+    testthat::expect_equal(measures[['accuracy']], 22 / 30)
+    testthat::expect_equal(measures[['spec']], 14 / 16)
+    testthat::expect_equal(measures[['sens']], 8 / 14)
+    testthat::expect_equal(measures[['auc']], 172 / 224)
+})
+
+testthat::test_that("model fit table is shown when only Tjur's R2 is requested", {
+    # GIVEN a binary logistic regression
+    data <- data.frame(
+        y = factor(c("a", "b", "a", "b", "a", "b", "b", "a")),
+        x = c(1, 2, 3, 4, 5, 6, 7, 8)
+    )
+
+    # WHEN Tjur's R2 is the only model fit measure requested
+    results <- jmv::logRegBin(
+        data, dep="y", covs="x", blocks=list(list("x")),
+        dev=FALSE, aic=FALSE, bic=FALSE, modelTest=FALSE, pseudoR2="r2t"
+    )
+
+    # THEN the model fit table is visible
+    testthat::expect_true(results$modelFit$visible)
+})
+
+testthat::test_that("classification table title names the dependent variable", {
+    # GIVEN a binary dependent variable called 'outcome'
+    data <- data.frame(
+        outcome = factor(c("a", "b", "a", "b", "a", "b", "b", "a")),
+        x = c(1, 2, 3, 4, 5, 6, 7, 8)
+    )
+
+    # WHEN requesting the classification table
+    results <- jmv::logRegBin(data, dep="outcome", covs="x", blocks=list(list("x")), class=TRUE)
+
+    # THEN its title includes the variable name
+    testthat::expect_equal(results$models[[1]]$pred$class$title, "Classification Table – outcome")
+})
+
+# Twenty cases, 9 no and 11 yes, with two covariates and a factor with
+# groups of 6 (a), 5 (b) and 9 (c), used by the tests below
+#   mean x1 3.095, mean x2 5.5
+lbData <- data.frame(
+    y = factor(
+        c("yes", "no", "no", "no", "yes", "no", "yes", "yes", "no", "yes",
+          "no", "yes", "no", "no", "yes", "yes", "yes", "no", "yes", "yes"),
+        levels = c("no", "yes")
+    ),
+    x1 = c(1.2, 2.5, 3.1, 1.8, 4.0, 2.2, 3.6, 2.9, 1.5, 4.4, 3.3, 2.0, 5.1, 2.7, 3.9, 4.6, 3.0, 1.9, 4.8, 3.4),
+    x2 = c(3, 5, 4, 6, 7, 2, 5, 8, 4, 6, 3, 7, 6, 5, 9, 4, 6, 8, 7, 5),
+    f = factor(c("a", "b", "c", "a", "c", "b", "a", "c", "b", "c", "a", "c", "b", "c", "a", "c", "b", "c", "a", "c"))
+)
+
+# y (reference no) on x1, x2 and f (reference a), in one block
+runFull <- function(data = lbData, ...) {
+    jmv::logRegBin(
+        data,
+        dep = "y",
+        covs = c("x1", "x2"),
+        factors = "f",
+        blocks = list(list("x1", "x2", "f")),
+        refLevels = list(list(var = "y", ref = "no"), list(var = "f", ref = "a")),
+        ...
+    )
+}
+
+testthat::test_that("logRegBin: collinearity statistics with a factor", {
+    # GIVEN y on x1, x2 and f
+    # WHEN collinearity statistics are requested
+    r <- runFull(collin = TRUE)
+    collin <- r$models[[1]]$assump$collin
+
+    # THEN a covariate's VIF is still its VIF, as without the factor, and the
+    # factor's is the generalized VIF of its 2 dummies
+    #   Reference: car::vif(glm(y ~ x1 + x2 + f, binomial)) (GVIF) in car 3.1.5
+    testthat::expect_equal(cellValue(collin, 1, "vif"), 1.073219, tolerance = 1e-6)
+    testthat::expect_equal(cellValue(collin, 1, "tol"), 1 / 1.073219, tolerance = 1e-6)
+    testthat::expect_equal(cellValue(collin, 3, "vif"), 1.188153, tolerance = 1e-6)
+})

@@ -39,8 +39,18 @@ cfaClass <- R6::R6Class(
         },
         modIndices = function() {
             if (is.null(private$.modIndices)) {
-                private$.modIndices <- lavaan::modificationIndices(
-                    self$model, sort.=FALSE, minimum.value=0
+                # e.g. an unidentified model gives a singular information matrix
+                private$.modIndices <- tryCatch(
+                    lavaan::modificationIndices(self$model, sort.=FALSE, minimum.value=0),
+                    error = function(e) {
+                        setAnalysisNotice(
+                            self,
+                            .("The modification indices could not be computed, for example because the model is not identified."),
+                            name="modIndicesError",
+                            type=jmvcore::NoticeType$WARNING
+                        )
+                        NA
+                    }
                 )
             }
 
@@ -81,14 +91,34 @@ cfaClass <- R6::R6Class(
                 private$.populateFitMeasuresTable()
                 private$.populateTestTable()
                 private$.populateCorResTable()
-                private$.populateResCovModTable()
-                private$.populateFactorLoadingsModTable()
+                if (self$options$mi) {
+                    private$.populateResCovModTable()
+                    private$.populateFactorLoadingsModTable()
+                }
                 private$.preparePathDiagram()
             }
         },
 
         #### Compute results ----
         .computeModel = function() {
+            for (var in unique(unlist(lapply(self$options$factors, function(x) x$vars)))) {
+                column <- self$dataProcessed[[jmvcore::toB64(var)]]
+                if (any(is.infinite(column))) {
+                    jmvcore::reject(
+                        .("Variable '{var}' contains infinite values"),
+                        code=exceptions$dataError,
+                        var=var
+                    )
+                }
+                if ( ! isTRUE(stats::var(column, na.rm=TRUE) > 0)) {
+                    jmvcore::reject(
+                        .("Variable '{var}' has no variance"),
+                        code=exceptions$dataError,
+                        var=var
+                    )
+                }
+            }
+
             model <- private$.lavaanify()
             std.lv <- self$options$constrain == "facVar"
             missing <- self$options$miss
@@ -217,7 +247,7 @@ cfaClass <- R6::R6Class(
 
             for (i in 1:length(factors)) {
 
-                row <- list("factor"=factors[i], "est"=1, "se"='', "z"='',
+                row <- list("factor"=factors[i], "est"=0, "se"='', "z"='',
                             "p"='', "lower"='', "upper"='', "stdEst"='')
 
                 table$addRow(rowKey=i, values=row)
@@ -318,7 +348,6 @@ cfaClass <- R6::R6Class(
             vars <- unique(unlist(lapply(self$options$factors, function(x) x$vars)))
 
             for (i in seq_along(vars)) {
-                table$addColumn(name=jmvcore::toB64(vars[i]), title=vars[i], type='number')
                 table$addColumn(name=jmvcore::toB64(vars[i]), title=vars[i], type='number')
             }
 
@@ -550,7 +579,8 @@ cfaClass <- R6::R6Class(
             row[['tli']] <- as.numeric(r['tli'])
             row[['aic']] <- as.numeric(r['aic'])
             row[['bic']] <- as.numeric(r['bic'])
-            row[['srmr']] <- as.numeric(r['srmr'])
+            # the free intercepts fit the means exactly, so their zero residuals would dilute SRMR
+            row[['srmr']] <- as.numeric(r['srmr_bentler_nomean'])
             row[['rmsea']] <- as.numeric(r['rmsea'])
             row[['rmseaLower']] <- as.numeric(r['rmsea.ci.lower'])
             row[['rmseaUpper']] <- as.numeric(r['rmsea.ci.upper'])
@@ -599,6 +629,8 @@ cfaClass <- R6::R6Class(
             highlight <- self$options$hlMI
 
             r <- self$modIndices
+            if ( ! is.data.frame(r))
+                return()
 
             varsMatrix <- private$estResCov
             varsMatrix <- abs(varsMatrix - 1)
@@ -642,6 +674,8 @@ cfaClass <- R6::R6Class(
             highlight <- self$options$hlMI
 
             r <- self$modIndices
+            if ( ! is.data.frame(r))
+                return()
 
             for (i in seq_along(vars)) {
 
@@ -720,10 +754,8 @@ cfaClass <- R6::R6Class(
                 }) # suppressWarnings
 
             } else {
-
-                warning('The path diagram requires a working version of "semplot"')
-                # Now throw error
-                require('semPlot')
+                # fails with the reason semPlot can't be loaded, without attaching it
+                loadNamespace('semPlot')
             }
 
             TRUE

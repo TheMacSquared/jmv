@@ -363,7 +363,7 @@ descriptivesClass <- R6::R6Class(
             if (any(na.omit(weights) < 0)) {
                 jmvcore::reject(
                     .("'{var}' contains negative values. Negative weights are not permitted."),
-                    var=weights
+                    var=attr(self$data, "jmv-weights-name")
                 )
             }
 
@@ -1530,6 +1530,10 @@ descriptivesClass <- R6::R6Class(
             # https://stats.idre.ucla.edu/other/mult-pkg/faq/general/faq-whats-with-the-different-formulas-for-kurtosis/
 
             n <- length(x)
+            # undefined with fewer than 4 cases
+            if (n < 4)
+                return(list(kurt=NaN, seKurt=NaN))
+
             s2 <- sum((x - mean(x))^2)
             s4 <- sum((x - mean(x))^4)
             v <- s2 / (n-1)
@@ -1547,6 +1551,10 @@ descriptivesClass <- R6::R6Class(
         },
         .skewness = function(x) {
             n <- length(x)
+            # undefined with fewer than 3 cases
+            if (n < 3)
+                return(list(skew=NaN, seSkew=NaN))
+
             x <- x - mean(x)
 
             e1 <- sqrt(n * (n - 1))/(n - 2)

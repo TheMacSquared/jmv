@@ -87,7 +87,7 @@ reliabilityClass <- R6::R6Class(
                 suppressWarnings({
                     items <- self$options$vars
 
-                    omegaDrop <- numeric(length(items))
+                    omegaDrop <- rep(NaN, length(items))
                     if (length(items) > 2) {
                         colNames <- colnames(self$dataProcessed)
                         for (i in seq_along(items)) {
@@ -178,7 +178,9 @@ reliabilityClass <- R6::R6Class(
             for (i in seq_along(items)) {
 
                 row <- list()
-                row[["alpha"]] <- alpha$alpha.drop[items[i],"raw_alpha"]
+                # with two items, psych gives cov / var of the remaining item,
+                # which isn't alpha (and can exceed 1)
+                row[["alpha"]] <- if (length(items) > 2) alpha$alpha.drop[items[i],"raw_alpha"] else NaN
                 row[["mean"]] <- alpha$item.stats[items[i],"mean"]
                 row[["sd"]] <- alpha$item.stats[items[i],"sd"]
                 row[["itemRestCor"]] <- alpha$item.stats[items[i],"r.drop"]

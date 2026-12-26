@@ -94,7 +94,8 @@ testthat::test_that('All options in the cfa work (sunny)', {
     # Test factor intercepts table
     facInterceptTable <- r$factorEst$factorIntercept$asDF
     testthat::expect_equal(c('visual 1', 'textual', 'speed'), facInterceptTable[['factor']])
-    testthat::expect_equal(c(1, 1, 1), facInterceptTable[['est']])
+    # lavaan identifies the mean structure by fixing the latent means at 0
+    testthat::expect_equal(c(0, 0, 0), facInterceptTable[['est']])
     testthat::expect_equal(c(NA, NA, NA), facInterceptTable[['se']])
 
     # Test residual covariances table
@@ -179,7 +180,7 @@ testthat::test_that('All options in the cfa work (sunny)', {
     fitMeasuresTable <- r$modelFit$fitMeasures$asDF
     testthat::expect_equal(0.934, fitMeasuresTable[['cfi']], tolerance = 1e-3)
     testthat::expect_equal(0.896, fitMeasuresTable[['tli']], tolerance = 1e-3)
-    testthat::expect_equal(0.059, fitMeasuresTable[['srmr']], tolerance = 1e-3)
+    testthat::expect_equal(0.0642, fitMeasuresTable[['srmr']], tolerance = 1e-3)
     testthat::expect_equal(0.092, fitMeasuresTable[['rmsea']], tolerance = 1e-3)
     testthat::expect_equal(0.071, fitMeasuresTable[['rmseaLower']], tolerance = 1e-3)
     testthat::expect_equal(0.114, fitMeasuresTable[['rmseaUpper']], tolerance = 1e-3)
@@ -296,5 +297,79 @@ testthat::test_that('Human readable error message is thrown when model does not 
     testthat::expect_error(
         jmv::cfa(data = data, factors = factors, resCov = NULL, stdEst = TRUE, corRes = TRUE),
         class = exceptions$modelError
+    )
+})
+
+testthat::test_that("cfa gives results for an unidentified model instead of crashing", {
+    # GIVEN two factors on exactly the same three indicators (not identified)
+    data <- lavaan::HolzingerSwineford1939[, c("x1", "x2", "x3")]
+    factors <- list(
+        list(label="F1", vars=c("x1", "x2", "x3")),
+        list(label="F2", vars=c("x1", "x2", "x3"))
+    )
+
+    for (mi in c(FALSE, TRUE)) {
+        # WHEN the analysis runs, with and without modification indices
+        r <- jmv::cfa(data=data, factors=factors, resCov=list(), mi=mi)
+
+        # THEN the loadings are shown, with a notice instead of an error
+        notices <- Filter(function(x) inherits(x, "Notice"), r$items)
+        contents <- sapply(notices, function(x) x$content)
+        testthat::expect_equal(nrow(r$factorLoadings$asDF), 6)
+        testthat::expect_equal(
+            any(grepl("modification indices could not be computed", contents)), mi
+        )
+    }
+})
+
+# The Holzinger and Swineford (1939) data, 301 cases with none missing, and
+# the three-factor model of Rosseel (2012), used by the tests below.
+# Reference values are from Rosseel, Y. (2012). lavaan: An R package for
+# structural equation modeling. Journal of Statistical Software, 48(2).
+hs <- lavaan::HolzingerSwineford1939
+
+hsFactors <- list(
+    list(label = "visual", vars = c("x1", "x2", "x3")),
+    list(label = "textual", vars = c("x4", "x5", "x6")),
+    list(label = "speed", vars = c("x7", "x8", "x9"))
+)
+
+testthat::test_that("cfa: SRMR leaves out the saturated means", {
+    for (miss in c("listwise", "fiml")) {
+        # GIVEN the three-factor model, whose free intercepts fit the means
+        # exactly
+        # WHEN SRMR is requested
+        r <- jmv::cfa(hs, factors = hsFactors, resCov = list(), miss = miss, fitMeasures = "srmr")
+
+        # THEN it is the one published for the covariances alone
+        #   Reference: Rosseel (2012)
+        testthat::expect_equal(round(cellValue(r$modelFit$fitMeasures, 1, "srmr"), 3), 0.065, info = miss)
+    }
+})
+
+testthat::test_that("cfa: rejects an indicator with no variance", {
+    # GIVEN x2 that is 5 in every case
+    data <- hs
+    data$x2 <- 5
+
+    # WHEN the model is fitted
+    # THEN it is rejected, naming x2
+    testthat::expect_error(
+        jmv::cfa(data, factors = hsFactors, resCov = list()),
+        "Variable 'x2' has no variance"
+    )
+})
+
+testthat::test_that("cfa: rejects an indicator with infinite values", {
+    # GIVEN x2 with an infinite value
+    data <- hs
+    data$x2[4] <- Inf
+
+    # WHEN the model is fitted
+    # THEN it is rejected, naming x2 and the infinite value
+    testthat::expect_error(
+        jmv::cfa(data, factors = hsFactors, resCov = list()),
+        "Variable 'x2' contains infinite values",
+        fixed = TRUE
     )
 })

@@ -145,14 +145,8 @@ mancovaClass <- R6::R6Class(
 
             dataFactors <- self$dataProcessed[jmvcore::toB64(factors)]
 
-            grouping <- apply(dataFactors, 1 , function(x) {
-                if (any(is.na(x)))
-                    return(NA)
-                else
-                    paste0(x, collapse = "")
-            })
-
-            grouping <- as.factor(as.vector(grouping))
+            # one group per observed combination of factor levels
+            grouping <- interaction(dataFactors, drop=TRUE)
 
             # from biotools package
 
@@ -161,9 +155,15 @@ mancovaClass <- R6::R6Class(
             lev <- levels(grouping)
             dfs <- tapply(grouping, grouping, length) - 1
 
-            warning <- NULL
-            if (any(dfs < p))
-                warning <- .("Too few observations to calculate statistic. Each (sub)group must have at least as many observations as there are dependent variables.")
+            # a group with fewer cases than variables has a singular covariance matrix
+            if (any(dfs < p)) {
+                return(list(
+                    chiSq = NaN,
+                    df = NaN,
+                    p = NaN,
+                    warning = .("Too few observations to calculate statistic. Each (sub)group must have at least as many observations as there are dependent variables.")
+                ))
+            }
 
             mats <- list(); aux <- list()
             for(i in 1:nlev) {
@@ -181,7 +181,7 @@ mancovaClass <- R6::R6Class(
             df <- (choose(p, 2) + p) * (nlev - 1)
             pval <- pchisq(chiSq, df, lower.tail = FALSE)
 
-            return(list(chiSq = chiSq, df = df, p = pval, warning = warning))
+            return(list(chiSq = chiSq, df = df, p = pval))
         },
         .computeShapiro = function() {
             deps <- self$options$deps

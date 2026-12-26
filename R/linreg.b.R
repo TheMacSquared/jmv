@@ -236,7 +236,7 @@ linRegClass <- R6::R6Class(
             if (any(weights < 0)) {
                 jmvcore::reject(
                     .("'{var}' contains negative values. Negative weights are not permitted."),
-                    var=legacy_weights
+                    var=if (is.null(legacy_weights)) attr(self$data, "jmv-weights-name") else legacy_weights
                 )
             }
 
@@ -561,7 +561,7 @@ linRegClass <- R6::R6Class(
 
                 group <- groups[[i]]$dataSummary
 
-                if (length(modelCovs) == 1) {
+                if (length(modelCovs) < 2) {
                     mahalNote <- jmvcore::Notice$new(
                         options = self$options,
                         name = 'warningMessage',
@@ -781,7 +781,7 @@ linRegClass <- R6::R6Class(
             table$setNote(
                 "n",
                 jmvcore::format(
-                    "Models estimated using sample size of N={n}",
+                    .("Models estimated using sample size of N={n}"),
                     n=length(models[[1]]$fitted.values)
                 )
             )
@@ -1004,8 +1004,10 @@ linRegClass <- R6::R6Class(
                     VIF <- self$VIF[[i]]
 
                 if (length(dim(VIF)) > 1) {
+                    # with a factor, car::vif() gives GVIF, Df and
+                    # GVIF^(1/(2*Df)); GVIF is the VIF for terms with one df
                     names <- rownames(VIF)
-                    VIF <- VIF[,3]
+                    VIF <- VIF[,1]
                     names(VIF) <- names
                 }
 
